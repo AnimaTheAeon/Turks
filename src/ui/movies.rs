@@ -1115,7 +1115,7 @@ impl App {
                     ui.end_row();
                     for (i, (on, d)) in s.rows.iter_mut().enumerate() {
                         ui.checkbox(on, "");
-                        ui.add(egui::Label::new(RichText::new(d.path.file_name().unwrap_or_default().to_string_lossy()).color(TEXT()).size(12.0)).truncate()).on_hover_text(d.path.display().to_string());
+                        ui.add_sized([280.0, 18.0], egui::Label::new(RichText::new(d.path.file_name().unwrap_or_default().to_string_lossy()).color(TEXT()).size(12.0)).truncate()).on_hover_text(d.path.display().to_string());
                         let current = d.movie_id.and_then(|id| lib.movies.get(&id)).map(|m| m.display()).unwrap_or_else(|| "Choose movie…".into());
                         egui::ComboBox::from_id_salt(("mi-movie", i)).selected_text(current).width(220.0).show_ui(ui, |ui| {
                             ui.add(egui::TextEdit::singleline(&mut s.movie_search[i]).margin(crate::ui::theme::input_margin()).hint_text("filter"));

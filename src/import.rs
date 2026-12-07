@@ -666,7 +666,42 @@ pub fn manual_candidates(core: &Core, folder: &Path, movie_hint: Option<Id>) -> 
     // Files other movies already own (e.g. in a shared genre folder) aren't offered.
     let hint = movie_hint.or(download.as_ref().map(|d| d.movie_id));
     let taken: std::collections::HashSet<PathBuf> = lib.files.values().filter(|f| Some(f.movie_id) != hint).map(|f| PathBuf::from(&f.path)).collect();
-    video_files(folder).iter().filter(|f| !taken.contains(*f)).map(|f| evaluate(&lib, &cfg, f, hint, download.as_ref(), true)).collect()
+    let files: Vec<PathBuf> = video_files(folder).into_iter().filter(|f| !taken.contains(f)).collect();
+    // Opened from a movie whose files sit in a shared folder (a loose movie in a genre
+    // folder like "Horror", or any folder holding several movies): that movie is only
+    // offered for the files that really are it. Giving it to every file in the folder
+    // once offered to import a whole genre folder as one movie.
+    let shared = movie_hint.and_then(|id| lib.movies.get(&id)).is_some_and(|m| m.loose || is_group_folder(folder));
+    if download.is_none() && shared {
+        let movie = movie_hint.and_then(|id| lib.movies.get(&id)).cloned().unwrap_or_default();
+        let (mine, others): (Vec<ImportDecision>, Vec<ImportDecision>) = files
+            .iter()
+            .map(|f| evaluate(&lib, &cfg, f, None, None, true))
+            .partition(|d| d.movie_id == Some(movie.id) || is_this_movie(&d.parsed, &movie));
+        if !mine.is_empty() {
+            return mine.iter().map(|d| evaluate(&lib, &cfg, &d.path, Some(movie.id), None, true)).collect();
+        }
+        // Nothing here looks like it: list the files with no movie chosen, for picking by hand.
+        return others
+            .into_iter()
+            .map(|mut d| {
+                d.movie_id = None;
+                d.rejections = vec!["Doesn't look like this movie; choose one if it is".into()];
+                d
+            })
+            .collect();
+    }
+    files.iter().map(|f| evaluate(&lib, &cfg, f, hint, download.as_ref(), true)).collect()
+}
+
+/// The file's name gives this movie's title (or one of its other titles) and year.
+fn is_this_movie(parsed: &ParsedMovieInfo, movie: &Movie) -> bool {
+    if parsed.titles.is_empty() {
+        return false;
+    }
+    let want: Vec<String> = [&movie.title, &movie.original_title].into_iter().chain(movie.alt_titles.iter()).map(|t| parser::clean_title(t)).collect();
+    let year_ok = parsed.year == 0 || movie.year == 0 || (parsed.year - movie.year).abs() <= 1;
+    year_ok && parsed.titles.iter().any(|t| want.contains(&parser::clean_title(t)))
 }
 
 /// Something in a root folder that isn't a movie yet (Library Import): a

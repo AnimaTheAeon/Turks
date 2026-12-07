@@ -881,3 +881,12 @@ body.mc360 .modal .win { background: linear-gradient(160deg, #4a4466, #2e2a44); 
 body.mc360 .modal button, body.mc360 .modal input, body.mc360 .modal select, body.mc360 .modal textarea { border-radius: 14px; }
 body.mc360 #toasts { right: 70px; bottom: 80px; }
 body.mc360 .toast { background: rgba(28, 24, 40, .92); border: 1px solid rgba(255, 255, 255, .55); border-radius: 16px; box-shadow: 0 6px 18px rgba(0, 0, 0, .4); }
+
+/* Manual import: fixed columns, so a long movie list can't squeeze the file names to one letter. */
+table.mi { table-layout: fixed; width: 100%; }
+table.mi col.mi-on { width: 56px; }
+table.mi col.mi-movie { width: 32%; }
+table.mi col.mi-q { width: 130px; }
+table.mi col.mi-size { width: 90px; }
+table.mi td.mi-name { overflow-wrap: break-word; word-break: normal; }
+table.mi td select { width: 100%; min-width: 0; max-width: 100%; }

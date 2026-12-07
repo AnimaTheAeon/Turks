@@ -409,9 +409,18 @@ pub fn parse_movie_path(path: &std::path::Path) -> Option<ParsedMovieInfo> {
     let name = path.file_name()?.to_string_lossy().to_string();
     let dir = path.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let ext = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-    parse_movie_title(&name, true)
+    let mut info = parse_movie_title(&name, true)
         .or_else(|| parse_movie_title(&format!("{dir} {name}"), false))
-        .or_else(|| parse_movie_title(&format!("{dir}{ext}"), false))
+        .or_else(|| parse_movie_title(&format!("{dir}{ext}"), false))?;
+    // "Movie (Year).mp4" inside "Movie.Year.1080p.BluRay.x264-GRP": the file name says
+    // nothing about quality (only the extension), so the release folder's name decides.
+    if quality::parse_quality_name(&name).quality == crate::quality::id::UNKNOWN && !dir.is_empty() {
+        let from_dir = quality::parse_quality(&format!("{dir}{ext}"));
+        if quality::parse_quality_name(&dir).quality != crate::quality::id::UNKNOWN {
+            info.quality = from_dir;
+        }
+    }
+    Some(info)
 }
 
 fn remove_accents(s: &str) -> String {
@@ -559,3 +568,19 @@ pub fn media_info_from_name(name: &str) -> crate::model::MediaInfo {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod path_quality_tests {
+    use super::*;
+
+    #[test]
+    fn quality_comes_from_the_release_folder_when_the_file_has_none() {
+        let p = std::path::Path::new("/volume1/Movies/Horror/01.A.Nightmare.on.Elm.Street.1984.1080p.BluRay.x264.AAC.5.1-POOP/A Nightmare on Elm Street (1984).mp4");
+        let i = parse_movie_path(p).unwrap();
+        assert_eq!(i.year, 1984);
+        assert_eq!(i.quality.quality, crate::quality::id::BLURAY1080P);
+        // A file that names its own quality keeps it.
+        let p = std::path::Path::new("/x/Some.Release.2020.2160p.WEB-DL/Movie.2020.720p.HDTV.mkv");
+        assert_eq!(parse_movie_path(p).unwrap().quality.quality, crate::quality::id::HDTV720P);
+    }
+}

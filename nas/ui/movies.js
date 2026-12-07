@@ -460,11 +460,12 @@ async function manualImport(folder, movieId) {
   rows = decisions.map((d) => ({ on: !!d.movie_id && !d.rejections.length, d }));
   const refresh = () => { const n = rows.filter((r) => r.on && r.d.movie_id).length; importBtn.disabled = !n; importBtn.textContent = `Import ${n}`; };
   const movieOpts = [["", "Choose a movie…"], ...movies.slice().sort((a, b) => a.title.localeCompare(b.title)).map((x) => [x.id, `${x.title} (${x.year})`])];
-  list.replaceChildren(el("table",
+  list.replaceChildren(el("table.mi",
+    el("colgroup", el("col.mi-on"), el("col.mi-file"), el("col.mi-movie"), el("col.mi-q"), el("col.mi-size")),
     el("thead", el("tr", el("th"), el("th", "File"), el("th", "Movie"), el("th", "Quality"), el("th", "Size"))),
     el("tbody", rows.map((r) => el("tr",
       el("td", check("", r.on, (v) => { r.on = v; refresh(); })),
-      el("td.wrap.small", r.d.path.split("/").slice(-2).join("/"), r.d.rejections.length ? el("div.warn", r.d.rejections.join(" · ")) : null),
+      el("td.mi-name.small", { title: r.d.path }, r.d.path.split("/").slice(-2).join("/"), r.d.rejections.length ? el("div.warn", r.d.rejections.join(" · ")) : null),
       el("td", select(movieOpts, r.d.movie_id || "", (v) => { r.d.movie_id = v ? Number(v) : null; if (v) r.on = true; refresh(); })),
       el("td.nowrap", qualityName(r.d.quality.quality)), el("td.nowrap", size(r.d.size)))))));
   refresh();
