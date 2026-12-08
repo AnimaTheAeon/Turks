@@ -120,6 +120,10 @@ fn adopt_unknown(core: &Core, client: &DownloadClient, items: &[ClientItem]) {
         if core.db.history_for_download(&item.id).iter().any(|h| h.event == HistoryEvent::Imported) {
             continue;
         }
+        // TV episodes and seasons belong to Midgar, which picks them up the same way.
+        if looks_like_tv(&item.title) {
+            continue;
+        }
         let Some(parsed) = crate::parser::parse_movie_title(&item.title, false) else { continue };
         let movie_id = crate::decision::map_movie(&core.lib(), &parsed, &crate::release::Release::default(), None);
         let Some(mid) = movie_id else { continue };
@@ -138,6 +142,26 @@ fn adopt_unknown(core: &Core, client: &DownloadClient, items: &[ClientItem]) {
             seen_in_client: true,
             ..Default::default()
         });
+    }
+}
+
+/// "Show.S04E03", "S01-S05", "Season 2", "1x05": an episode or season, not a movie.
+fn looks_like_tv(title: &str) -> bool {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| regex::Regex::new(r"(?i)\bS\d{1,2}(?:E\d{1,3}|\b|-S?\d)|\bSeason[ ._]?\d|\b\d{1,2}x\d{2}\b").unwrap()).is_match(title)
+}
+
+#[cfg(test)]
+mod tv_tests {
+    #[test]
+    fn tv_names_are_left_to_midgar() {
+        for t in ["Tulsa.King.S04E03.1080p.10bit.WEBRip.6CH.x265.HEVC-PSA.mkv", "The.Righteous.Gemstones.S04.1080p.WEBRip.x265-KONTRAST",
+                  "Grounded for Life (2001) Season 1-5 S01-S05 (1080p AMZN WEB-DL x265 HEVC 10bit EAC3 5.1 MONOLITH)", "Show 1x05 720p"] {
+            assert!(super::looks_like_tv(t), "{t}");
+        }
+        for t in ["Clayface (2026) [1080p] [WEBRip] [5.1] [YTS.GG - YTS.BZ]", "Inception.2010.1080p.BluRay.x264-GROUP", "Se7en (1995) 1080p", "2001 A Space Odyssey 1968 1080p"] {
+            assert!(!super::looks_like_tv(t), "{t}");
+        }
     }
 }
 
