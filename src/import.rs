@@ -805,6 +805,50 @@ fn unmapped_file(v: &Path, group: &str) -> Unmapped {
     }
 }
 
+/// How many folder levels below the root are looked into: root > genre >
+/// collection > movie.
+const GROUP_DEPTH: usize = 3;
+
+/// A folder with no year in its name that holds two or more movies, such as
+/// "The Hunger Games Collection": year-named videos or movie subfolders. A movie
+/// folder with Extras, or with two cuts of one film, is still one movie.
+pub fn is_collection_folder(dir: &Path) -> bool {
+    let name = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    if has_year(&name) {
+        return false;
+    }
+    let videos = loose_videos(dir).iter().filter(|v| v.file_stem().is_some_and(|s| has_year(&s.to_string_lossy()))).count();
+    let folders = movie_subdirs(dir)
+        .iter()
+        .filter(|d| {
+            let n = d.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            has_year(&n) || loose_videos(d).iter().any(|v| v.file_stem().is_some_and(|s| has_year(&s.to_string_lossy())))
+        })
+        .count();
+    videos + folders >= 2
+}
+
+/// Rows for everything inside a genre folder: each loose video and each movie
+/// folder, looking inside collection folders too (down to `GROUP_DEPTH`).
+fn group_rows(dir: &Path, group: &str, depth: usize, free_file: &dyn Fn(&Path) -> bool, free_dir: &dyn Fn(&Path) -> bool, out: &mut Vec<Unmapped>) {
+    for v in loose_videos(dir) {
+        if free_file(&v) {
+            out.push(unmapped_file(&v, group));
+        }
+    }
+    for d in movie_subdirs(dir) {
+        if !free_dir(&d) {
+            continue;
+        }
+        if depth + 1 < GROUP_DEPTH && is_collection_folder(&d) {
+            let label = format!("{group}/{}", d.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+            group_rows(&d, &label, depth + 1, free_file, free_dir, out);
+        } else {
+            out.extend(unmapped_folder(&d, group));
+        }
+    }
+}
+
 /// Everything in a root folder that isn't in the library yet. Genre folders
 /// are looked into: each loose video and each movie folder in them is its own row.
 pub fn unmapped_folders(lib: &Library, root: &Path) -> Vec<Unmapped> {
@@ -826,16 +870,7 @@ pub fn unmapped_folders(lib: &Library, root: &Path) -> Vec<Unmapped> {
             continue;
         }
         if is_group_folder(&p) {
-            for v in loose_videos(&p) {
-                if free_file(&v) {
-                    out.push(unmapped_file(&v, &name));
-                }
-            }
-            for d in movie_subdirs(&p) {
-                if free_dir(&d) {
-                    out.extend(unmapped_folder(&d, &name));
-                }
-            }
+            group_rows(&p, &name, 1, &free_file, &free_dir, &mut out);
         } else if let Some(u) = unmapped_folder(&p, "") {
             out.push(u);
         }
@@ -932,6 +967,40 @@ mod loose_tests {
         assert!(names.contains(&("Inception (2010)".into(), false, String::new())));
         assert!(names.contains(&("Superbad (2007).mkv".into(), true, "Comedy".into())));
         assert_eq!(rows.len(), 5);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn collections_inside_genre_folders_are_looked_into() {
+        let root = std::env::temp_dir().join(format!("turks-coll-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let genre = root.join("Action Adventure");
+        let hg = genre.join("The Hunger Games Collection");
+        touch(&hg.join("The Hunger Games (2012)/The Hunger Games (2012).mkv"));
+        touch(&hg.join("The Hunger Games Catching Fire (2013)/Catching Fire.mkv"));
+        touch(&hg.join("The Hunger Games Mockingjay Part 1 (2014).mkv"));
+        // One movie with Extras and two cuts stays one movie.
+        touch(&genre.join("Heat (1995)/Heat (1995).mkv"));
+        touch(&genre.join("Heat (1995)/Extras/Making of.mkv"));
+        touch(&genre.join("Blade Runner (1982)/Blade Runner Final Cut.mkv"));
+        touch(&genre.join("Blade Runner (1982)/Blade Runner Theatrical.mkv"));
+        // A folder named without a year, with two cuts and no year in the files, is one movie too.
+        touch(&genre.join("Alien/Alien Director.mkv"));
+        touch(&genre.join("Alien/Alien Theatrical.mkv"));
+        assert!(is_collection_folder(&hg));
+        assert!(!is_collection_folder(&genre.join("Heat (1995)")));
+        assert!(!is_collection_folder(&genre.join("Blade Runner (1982)")));
+        assert!(!is_collection_folder(&genre.join("Alien")));
+        let rows = unmapped_folders(&Library::default(), &root);
+        let names: Vec<(String, String)> = rows.iter().map(|u| (u.name.clone(), u.group.clone())).collect();
+        let g = "Action Adventure/The Hunger Games Collection";
+        assert!(names.contains(&("The Hunger Games (2012)".into(), g.into())), "{names:?}");
+        assert!(names.contains(&("The Hunger Games Catching Fire (2013)".into(), g.into())), "{names:?}");
+        assert!(names.contains(&("The Hunger Games Mockingjay Part 1 (2014).mkv".into(), g.into())), "{names:?}");
+        assert!(names.contains(&("Heat (1995)".into(), "Action Adventure".into())));
+        assert!(names.contains(&("Blade Runner (1982)".into(), "Action Adventure".into())));
+        assert!(names.contains(&("Alien".into(), "Action Adventure".into())));
+        assert_eq!(rows.len(), 6, "{names:?}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

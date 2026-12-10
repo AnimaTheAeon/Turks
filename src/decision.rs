@@ -540,6 +540,13 @@ fn log_bucket(v: Option<i32>) -> i64 {
 
 /// Best first, like Radarr's DownloadDecisionComparer.
 pub fn compare(lib: &Library, cfg: &Config, a: &Candidate, b: &Candidate) -> Ordering {
+    // Releases of different movies are ranked by their own movie's profile, so
+    // group them first: judging both by A's movie is not a consistent order and
+    // makes the sort panic ("does not correctly implement a total order").
+    let by_movie = a.movie_id.cmp(&b.movie_id);
+    if by_movie != Ordering::Equal {
+        return by_movie;
+    }
     let movie_a = a.movie_id.and_then(|id| lib.movies.get(&id));
     let profile = movie_a.and_then(|m| lib.profile_for(m));
     let rank = |c: &Candidate| profile.and_then(|p| p.rank(c.parsed.quality.quality)).map(|r| r as i64).unwrap_or(-1);
@@ -670,6 +677,64 @@ mod tests {
         assert_eq!(ok.len(), 2, "{:#?}", cands.iter().map(|c| (&c.release.title, &c.rejections)).collect::<Vec<_>>());
         assert_eq!(ok[0].parsed.quality.quality, id::BLURAY1080P);
         assert!(cands[4].movie_id.is_none());
+    }
+
+    #[test]
+    fn mixed_movies_sort_consistently() {
+        // Two movies on profiles that rank qualities differently. Comparing
+        // releases of both by the first one's profile is not a total order, and
+        // the standard sort panics on that.
+        let mut lib = lib_with_movie();
+        let mut p2 = crate::quality::default_profiles().remove(0);
+        p2.id = 2;
+        p2.items.reverse();
+        lib.profiles.insert(2, p2);
+        lib.movies.insert(
+            2,
+            Movie {
+                id: 2,
+                tmdb_id: 348,
+                title: "Alien".into(),
+                clean_title: parser::clean_title("Alien"),
+                year: 1979,
+                runtime: 117,
+                original_language: "English".into(),
+                monitored: true,
+                status: MovieStatus::Released,
+                quality_profile_id: 2,
+                ..Default::default()
+            },
+        );
+        let cfg = Config::default();
+        let ctx = Ctx { lib: &lib, cfg: &cfg, mode: Mode::AutoSearch, imported_titles: HashSet::new(), grabbed_titles: HashSet::new() };
+        let mut cands: Vec<Candidate> = Vec::new();
+        for (name, year) in [("The.Matrix", 1999), ("Alien", 1979)] {
+            for (i, q) in ["720p.HDTV.x264", "1080p.BluRay.x264", "1080p.WEB-DL.H.264", "720p.BluRay.x264", "1080p.HDTV.x264", "480p.DVDRip.x264"].iter().enumerate() {
+                for g in 0..4 {
+                    let gb = 1.0 + (i * 3 + g * 2) as f64 + if name == "Alien" { 0.5 } else { 0.0 };
+                    cands.push(candidate(&lib, rel(&format!("{name}.{year}.{q}-GRP{g}"), gb), None));
+                }
+            }
+        }
+        for c in cands.iter_mut() {
+            evaluate(&ctx, c);
+        }
+        assert!(cands.iter().all(|c| c.movie_id.is_some()));
+        // Transitivity over every triple, then the real sort must not panic.
+        for a in &cands {
+            for b in &cands {
+                assert_eq!(compare(&lib, &cfg, a, b), compare(&lib, &cfg, b, a).reverse());
+                for c in &cands {
+                    if compare(&lib, &cfg, a, b) != Ordering::Greater && compare(&lib, &cfg, b, c) != Ordering::Greater {
+                        assert_ne!(compare(&lib, &cfg, a, c), Ordering::Greater);
+                    }
+                }
+            }
+        }
+        let mut sorted: Vec<&Candidate> = cands.iter().collect();
+        sorted.sort_by(|a, b| compare(&lib, &cfg, a, b));
+        let ids: Vec<_> = sorted.iter().map(|c| c.movie_id).collect();
+        assert!(ids.windows(2).all(|w| w[0] <= w[1]), "releases of one movie stay together");
     }
 
     #[test]
